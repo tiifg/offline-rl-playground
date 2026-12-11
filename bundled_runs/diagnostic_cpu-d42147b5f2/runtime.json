@@ -1,0 +1,7 @@
+{
+  "device": "cpu",
+  "python": "3.12.14",
+  "torch": "2.8.0+cpu",
+  "numpy": "2.3.5",
+  "gymnasium": "1.4.0"
+}
