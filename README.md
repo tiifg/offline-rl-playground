@@ -2,13 +2,9 @@
 
 **Decision Transformer · Return-to-Go Conditioning · GridWorld**
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white) ![PyTorch](https://img.shields.io/badge/PyTorch-EE4C2C?logo=pytorch&logoColor=white) ![Colab](https://img.shields.io/badge/Google-Colab-F9AB00?logo=googlecolab&logoColor=white)
-
 Исследовательский проект по офлайн-обучению с подкреплением: реализация Decision Transformer с нуля на PyTorch, сравнение с Behavior Cloning и исследование управления поведением агента через желаемую суммарную награду.
 
 Вместо стандартного бенчмарка используется собственная дискретная среда GridWorld, для которой можно вычислить точную оптимальную стратегию. Это позволяет исследовать не только качество обученных политик, но и их отклонение от математического оптимума.
-
-[Открыть ноутбук](Offline_RL_Playground.ipynb) · [Запуск в Colab](FINAL_RUN.md) · [Отчёт об экспериментах](FINAL_REPORT.md)
 
 ## Интерактивная демонстрация
 
