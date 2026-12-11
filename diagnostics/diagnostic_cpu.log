@@ -1,0 +1,11 @@
+Train Expert seed=11  BC        K=1 loss=last
+Train Expert seed=11  DT        K=12 loss=all
+Train Expert seed=11  DT-no-RTG K=12 loss=all
+Train Expert seed=11  DT        K=12 loss=last
+Train Expert seed=11  DT-shuffled-RTG K=12 loss=all
+Train Mixed  seed=11  BC        K=1 loss=last
+Train Mixed  seed=11  DT        K=12 loss=all
+Train Mixed  seed=11  DT-no-RTG K=12 loss=all
+Train Mixed  seed=11  DT        K=12 loss=last
+Train Mixed  seed=11  DT-shuffled-RTG K=12 loss=all
+Results: runs/diagnostic_cpu-d42147b5f2

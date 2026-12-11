@@ -1,0 +1,6 @@
+{
+  "rows": 978,
+  "changed_rows": 0,
+  "variants": "DT last, DT-no-RTG, DT-shuffled-RTG",
+  "load_dtype": "float32"
+}

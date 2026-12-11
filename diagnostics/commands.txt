@@ -1,0 +1,3 @@
+python -m pytest -q
+python -m offline_rl.diagnostics --legacy-dir bundled_runs/demo-c8a5f12f42
+python -m offline_rl.experiments --config configs/diagnostic_cpu.json --device cpu

@@ -1,0 +1,44 @@
+[
+  {
+    "seed": 11,
+    "split": "train",
+    "accuracy": 0.802734375,
+    "unique_trajectories": 5,
+    "transitions": 2048
+  },
+  {
+    "seed": 11,
+    "split": "val",
+    "accuracy": 0.75,
+    "unique_trajectories": 3,
+    "transitions": 512
+  },
+  {
+    "seed": 23,
+    "split": "train",
+    "accuracy": 0.80224609375,
+    "unique_trajectories": 5,
+    "transitions": 2048
+  },
+  {
+    "seed": 23,
+    "split": "val",
+    "accuracy": 0.822265625,
+    "unique_trajectories": 3,
+    "transitions": 512
+  },
+  {
+    "seed": 47,
+    "split": "train",
+    "accuracy": 0.7802734375,
+    "unique_trajectories": 5,
+    "transitions": 2048
+  },
+  {
+    "seed": 47,
+    "split": "val",
+    "accuracy": 0.7890625,
+    "unique_trajectories": 3,
+    "transitions": 512
+  }
+]
