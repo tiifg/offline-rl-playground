@@ -1,0 +1,54 @@
+{
+  "profile": "final",
+  "seeds": [
+    11,
+    23,
+    47
+  ],
+  "datasets": [
+    "Expert",
+    "Mixed"
+  ],
+  "train_transitions": 3072,
+  "val_transitions": 768,
+  "main_context": 4,
+  "contexts": [
+    4
+  ],
+  "context_dataset": "Mixed",
+  "eval_seed": 2026,
+  "target_quantiles": [
+    0.1,
+    0.5,
+    0.9
+  ],
+  "main_quantile": 0.9,
+  "ood_margin": 6.0,
+  "training": {
+    "epochs": 18,
+    "batch_size": 128,
+    "learning_rate": 0.0015,
+    "weight_decay": 0.0001,
+    "rtg_scale": 20.0,
+    "dropout": 0.05,
+    "width": 48,
+    "heads": 3,
+    "layers": 2,
+    "bc_width": 128,
+    "threads": 1,
+    "patience": 6,
+    "min_delta": 0.001,
+    "grid_encoding": true,
+    "smooth_time": true,
+    "rtg_basis": true
+  },
+  "compare_losses": false,
+  "rtg_shuffle": true,
+  "paired_routes": true,
+  "dt_loss": "last",
+  "resume_epochs": true,
+  "bc_training": {
+    "epochs": 24,
+    "learning_rate": 0.002
+  }
+}
