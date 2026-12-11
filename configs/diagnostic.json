@@ -1,0 +1,52 @@
+{
+  "profile": "diagnostic",
+  "seeds": [
+    11
+  ],
+  "datasets": [
+    "Expert",
+    "Mixed"
+  ],
+  "train_transitions": 8192,
+  "val_transitions": 1024,
+  "main_context": 12,
+  "contexts": [
+    12
+  ],
+  "context_dataset": "Mixed",
+  "eval_seed": 2026,
+  "target_quantiles": [
+    0.0,
+    0.1,
+    0.25,
+    0.5,
+    0.75,
+    0.9,
+    1.0
+  ],
+  "main_quantile": 0.9,
+  "ood_margin": 6.0,
+  "training": {
+    "epochs": 60,
+    "batch_size": 128,
+    "learning_rate": 0.0003,
+    "weight_decay": 0.0001,
+    "rtg_scale": 10.0,
+    "dropout": 0.1,
+    "width": 96,
+    "heads": 4,
+    "layers": 3,
+    "bc_width": 128,
+    "threads": 2,
+    "patience": 6,
+    "min_delta": 0.001
+  },
+  "compare_losses": true,
+  "rtg_shuffle": true,
+  "bc_training": {
+    "epochs": 60,
+    "learning_rate": 0.002,
+    "patience": 6,
+    "min_delta": 0.001
+  }
+}
