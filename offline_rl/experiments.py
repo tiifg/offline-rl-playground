@@ -15,10 +15,12 @@ import torch
 
 from .agents import OracleAgent, RandomAgent, load_agent, rollout
 from .data import optimal, build_dataset, dataset_statistics, load_dataset, save_dataset
-from .env import HORIZON, TEST_STARTS, TRAIN_STARTS, VAL_STARTS
+from .env import BONUSES, HORIZON, TEST_STARTS, TRAIN_STARTS, VAL_STARTS
 from .train import fit, resolve_device, seed_everything
 
-SCHEMA = 3
+from .route_data import ROUTE_START_GROUPS, build_route_dataset, route_targets, start_rtg_statistics
+
+SCHEMA = 4
 METRICS = ("mean_return", "std_return", "success_rate", "mean_length",
            "collision_rate", "mean_collisions", "mean_bonuses", "mean_oracle_return",
            "mean_optimality_gap", "training_seconds")
@@ -51,13 +53,13 @@ def write_rows(path, rows):
 
 def specs(config, name, seed):
     context = config["main_context"]
-    models = [("BC", 1, "last"), ("DT", context, "all"), ("DT-no-RTG", context, "all")]
+    models = [("BC", 1, "last"), ("DT", context, config.get("dt_loss", "all")), ("DT-no-RTG", context, config.get("dt_loss", "all"))]
     if config.get("compare_losses"):
-        models.append(("DT", context, "last"))
+        models.append(("DT", context, "last" if config.get("dt_loss", "all") == "all" else "all"))
     if config.get("rtg_shuffle"):
-        models.append(("DT-shuffled-RTG", context, "all"))
+        models.append(("DT-shuffled-RTG", context, config.get("dt_loss", "all")))
     if name == config["context_dataset"]:
-        models.extend(("DT", size, "all") for size in config["contexts"] if size != context)
+        models.extend(("DT", size, config.get("dt_loss", "all")) for size in config["contexts"] if size != context)
     for kind, size, mode in models:
         parameters = config["training"].copy()
         if kind == "BC":
@@ -91,11 +93,14 @@ def evaluate_case(agent, seed_base, case, start, target):
     oracle = optimal(*start, 0, HORIZON)[0]
     episode = rollout(agent, 0.0 if target is None else target, seed_base + case, start=start)
     earned = sum(episode["rewards"])
+    positions = [pos for pos, event in zip(episode["positions"][1:], episode["bonuses"]) if event]
+    bonus_mask = sum(1 << BONUSES.index(pos) for pos in positions)
     return {"case": case, "eval_seed": seed_base + case, "start_y": start[0],
             "start_x": start[1], "return": earned, "oracle_return": oracle,
             "optimality_gap": max(0., oracle - earned), "success": int(episode["terminated"]),
             "length": len(episode["rewards"]), "collisions": sum(episode["collisions"]),
-            "bonuses": sum(episode["bonuses"])}
+            "bonuses": sum(episode["bonuses"]), "bonus_mask": bonus_mask,
+            "actions": "".join(str(d.action) for d in episode["decisions"])}
 
 
 def sweep_settings(targets, low, high, oracle, margin):
@@ -138,6 +143,26 @@ def aggregate(rows):
     return summary
 
 
+def route_control(rows):
+    groups = defaultdict(dict)
+    keys = ("dataset", "kind", "seed", "eval_group", "start_y", "start_x", "context", "loss_mode")
+    for row in rows:
+        if row["target_label"].startswith("tier_"):
+            groups[tuple(row[field] for field in keys)][row["target_label"][5:]] = row
+    report = []
+    for group, tiers in groups.items():
+        low, mid, high = (tiers[tier] for tier in ("low", "mid", "high"))
+        ordered = (low, mid, high)
+        report.append(dict(zip(keys, group),
+                           all_reached=all(row["success"] for row in ordered),
+                           distinct_paths=len({row["actions"] for row in ordered}),
+                           exact_bonus_tiers=[row["bonuses"] for row in ordered] == [0, 1, 3],
+                           strict_ascending=low["return"] < mid["return"] - RTG_EPS < high["return"] - 2*RTG_EPS,
+                           low_return=low["return"], mid_return=mid["return"], high_return=high["return"],
+                           high_gap=high["optimality_gap"]))
+    return report
+
+
 def run(config, root="runs", device="auto"):
     if not 1 <= config["main_context"] <= HORIZON or any(
         not 1 <= k <= HORIZON for k in config["contexts"]
@@ -150,19 +175,28 @@ def run(config, root="runs", device="auto"):
     (directory / "models").mkdir(exist_ok=True)
     write_json(directory / "config.json", config)
 
+    paired = config.get("paired_routes", False)
+    start_groups = ROUTE_START_GROUPS if paired else START_GROUPS
+    build = build_route_dataset if paired else build_dataset
     # Complete the data collection phase before fitting the first agent.
     pairs = list(itertools.product(config["datasets"], config["seeds"]))
-    data_paths, stats = {}, []
+    data_paths, stats, support = {}, [], []
     for name, seed in pairs:
         path = directory / "data" / f"{name}-{seed}.npz"
         if not path.exists():
-            dataset = build_dataset(name, seed, config["train_transitions"], config["val_transitions"])
+            dataset = build(name, seed, config["train_transitions"], config["val_transitions"])
             temp = path.with_suffix(".pending.npz")
             save_dataset(temp, dataset)
             temp.replace(path)
         data_paths[name, seed] = path
         for split, episodes in load_dataset(path).items():
             stats.append(dict(dataset=name, seed=seed, split=split, **dataset_statistics(episodes)))
+            if paired:
+                support.extend(dict(dataset=name, seed=seed, split=split, **row)
+                               for row in start_rtg_statistics(episodes))
+    if paired:
+        write_json(directory / "start_rtg.json", support)
+        write_rows(directory / "start_rtg.csv", support)
     write_json(directory / "dataset_stats.json", stats)
 
     catalog, training_log = [], []
@@ -176,13 +210,16 @@ def run(config, root="runs", device="auto"):
             path = directory / "models" / f"{name}-{seed}-{kind}-k{context}-{mode}.pt"
             signature = dict(schema=SCHEMA, data_sha256=digest, spec=spec)
             checkpoint = torch.load(path, map_location="cpu", weights_only=True) if path.exists() else None
+            partial = path.with_suffix(".resume")
             if checkpoint is None or checkpoint["signature"] != signature:
                 print(f"Train {name:<6} seed={seed:<3} {kind:<9} K={context} loss={mode}", flush=True)
-                checkpoint = fit(dataset, spec, device)
+                checkpoint = fit(dataset, spec, device, resume_path=partial if config.get("resume_epochs") else None,
+                                 signature=signature)
                 checkpoint.update(signature=signature, training_device=device, torch_version=str(torch.__version__))
                 temp = path.with_suffix(".pending")
                 torch.save(checkpoint, temp)
                 temp.replace(path)
+            partial.unlink(missing_ok=True)
             catalog.append(dict(dataset=name, seed=seed, kind=kind, context=context, loss_mode=mode,
                                 train_return_min=low, train_return_max=high,
                                 best_epoch=checkpoint["best_epoch"],
@@ -203,27 +240,32 @@ def run(config, root="runs", device="auto"):
         targets, low, high = target_settings(config, train)
         conditioned = kind in {"DT", "DT-shuffled-RTG"}
         agent = load_agent(directory / model["file"], device=device)
-        for group, starts in START_GROUPS.items():
+        for group, starts in start_groups.items():
             buckets = defaultdict(list)
             for case, start in enumerate(starts):
                 oracle = optimal(*start, 0, HORIZON)[0]
                 settings = {"primary": targets["primary"] if conditioned else None}
                 if group in {"ID", "OOD"} and conditioned and context == config["main_context"]:
                     settings.update(sweep_settings(targets, low, high, oracle, config["ood_margin"]))
-                    if kind == "DT" and mode == "all":
+                    if kind == "DT" and mode == config.get("dt_loss", "all"):
                         ranges.append(dict(dataset=name, seed=seed, eval_group=group,
                                            start_y=start[0], start_x=start[1], oracle_return=oracle,
                                            train_min=low, train_max=high,
                                            below_train_attainable=True,
                                            above_train_attainable=oracle > high + RTG_EPS))
+                if paired and group != "validation" and context == (1 if kind == "BC" else config["main_context"]):
+                    settings.update({f"tier_{tier}": value for tier, (value, _) in route_targets(start).items()})
+                    settings["impossible"] = oracle + config["ood_margin"]
                 cached = {}
                 for label, target in settings.items():
                     category = rtg_category(target, low, high, oracle)
-                    if target not in cached:
-                        cached[target] = evaluate_case(agent, config["eval_seed"] + 1000 * seed, case, start, target)
+                    cache_key = target if conditioned else None
+                    if cache_key not in cached:
+                        cached[cache_key] = evaluate_case(agent, config["eval_seed"] + 1000 * seed,
+                                                          case, start, cache_key)
                     row = dict(dataset=name, seed=seed, kind=kind, context=context, loss_mode=mode,
                                eval_group=group, target_label=label, target=target, rtg_category=category,
-                               train_return_min=low, train_return_max=high, **cached[target])
+                               train_return_min=low, train_return_max=high, **cached[cache_key])
                     raw.append(row)
                     buckets[(label, None if label == "primary" else category)].append(row)
             for (label, category), cases in buckets.items():
@@ -234,7 +276,7 @@ def run(config, root="runs", device="auto"):
                                     rtg_category=category, **metrics(cases, model["training_seconds"])))
 
     for seed, (kind, agent), (group, starts) in itertools.product(
-            config["seeds"], (("Random", RandomAgent()), ("Oracle", OracleAgent())), START_GROUPS.items()):
+            config["seeds"], (("Random", RandomAgent()), ("Oracle", OracleAgent())), start_groups.items()):
         shared = dict(dataset="—", seed=seed, kind=kind, context=0, loss_mode="—", eval_group=group,
                       target_label="primary", target=None, rtg_category=None,
                       train_return_min=None, train_return_max=None)
@@ -244,6 +286,11 @@ def run(config, root="runs", device="auto"):
         raw.extend(dict(shared, **case) for case in cases)
     write_json(directory / "rtg_ranges.json", ranges)
     write_rows(directory / "rtg_ranges.csv", ranges)
+
+    if paired:
+        controls = route_control(raw)
+        write_json(directory / "route_control.json", controls)
+        write_rows(directory / "route_control.csv", controls)
 
     summary = aggregate(results)
     for stem, rows in (("episodes", raw), ("metrics", results), ("summary", summary)):

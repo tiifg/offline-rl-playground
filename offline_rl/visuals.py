@@ -260,12 +260,13 @@ def rtg_challenge_figure(rows, dataset, seed, start, context, *, group="OOD"):
     ax.axvline(oracle, color=COLORS[3], ls="--", label=f"Максимум {oracle:.2f}")
     left, right = min(r["target"] for r in selected), max(r["target"] for r in selected)
     ax.plot([left, right], [left, right], color=MUTED, ls=":", label="y = x")
-    for index, (kind, mode) in enumerate((("DT", "all"), ("DT", "last"), ("DT-shuffled-RTG", "all"))):
+    kinds = list(dict.fromkeys((r["kind"], r["loss_mode"]) for r in selected))
+    for index, (kind, mode) in enumerate(kinds):
         curve = sorted((r for r in selected if r["kind"] == kind and r["loss_mode"] == mode),
                        key=lambda r: r["target"])
         if curve:
             ax.plot([r["target"] for r in curve], [r["return"] for r in curve],
-                    marker="o", markersize=4, color=COLORS[index], label=f"{kind} · {mode}")
+                    marker="o", markersize=4, color=COLORS[index % len(COLORS)], label=f"{kind} · {mode}")
     ax.set(title=f"{dataset} · {group} · старт {tuple(start)} · seed {seed}", xlabel="Целевой RTG",
            ylabel="Фактическая награда")
     ax.text(.02, .02, "Достижимых целей выше train max " + ("нет" if oracle <= high + 1e-4 else "есть"),

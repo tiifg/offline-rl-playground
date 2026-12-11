@@ -14,7 +14,8 @@ from plotly.subplots import make_subplots
 from .agents import OracleAgent, RandomAgent, load_agent, rollout
 from .data import optimal
 from .experiments import RTG_EPS
-from .env import ACTIONS, HORIZON, STARTS
+from .env import ACTIONS, HORIZON, STARTS, GridWorld
+from .route_data import CONFIRM_STARTS, route_targets
 from .visuals import BG, COLORS, INK, PANEL, export_gif, rollout_figure
 
 
@@ -60,6 +61,8 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
     with (directory / "catalog.json").open(encoding="utf-8") as file:
         catalog = json.load(file)
     export_directory = Path(export_directory) if export_directory else directory / "exports"
+    with (directory / "config.json").open(encoding="utf-8") as file:
+        paired = json.load(file).get("paired_routes", False)
     lookup = {row["file"]: row for row in catalog}
     datasets = list(dict.fromkeys(row["dataset"] for row in catalog))
     style = {"description_width": "initial"}
@@ -83,15 +86,19 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
     left_data, left_agent = selector("DT")
     right_data, right_agent = selector("BC")
     mode = widgets.Dropdown(options=[("Два агента", "pair"), ("Oracle Challenge", "oracle"),
-                                     ("Один агент · два RTG", "rtg"), ("Один агент", "single")],
-                            value="oracle", description="Режим", style=style, layout=layout)
+                                     ("Один агент · два RTG", "rtg"), ("Один агент · три RTG", "triple"),
+                                     ("Один агент", "single")],
+                            value="triple" if paired else "oracle", description="Режим", style=style, layout=layout)
     target = widgets.FloatText(value=lookup.get(left_agent.value, {}).get("target", 10.0),
                                description="Целевой RTG", style=style, layout=layout)
     target_b = widgets.FloatText(value=target.value + 4, description="Целевой RTG B",
                                  style=style, layout=layout)
+    target_c = widgets.FloatText(value=target.value + 8, description="Целевой RTG C",
+                                 style=style, layout=layout)
+    preset = widgets.Button(description="Цели 0 / 1 / 3 бонуса", icon="sliders")
     seed = widgets.BoundedIntText(value=2026, min=0, max=2**31 - 1, description="Seed среды",
                                   style=style, layout=layout)
-    start = widgets.Dropdown(options=[("По seed", None), *[(str(pos), pos) for pos in STARTS]],
+    start = widgets.Dropdown(options=[("По seed", None), *[(str(pos), pos) for pos in (*STARTS, *(CONFIRM_STARTS if paired else ()))]],
                              value=(3, 0), description="Старт (y, x)", style=style, layout=layout)
     run = widgets.Button(description="Запустить", icon="play", button_style="info")
     save = widgets.Button(description="Скачать GIF", icon="download", disabled=True)
@@ -155,6 +162,15 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
         updating = False
         show_attention()
 
+    def select_tiers(_=None):
+        selected_start = start.value
+        if selected_start is None:
+            _, info = GridWorld().reset(seed=seed.value, options={"random_start": True})
+            selected_start = info["position"]
+        targets = route_targets(selected_start)
+        for widget, tier in zip((target, target_b, target_c), ("low", "mid", "high")):
+            widget.value = targets[tier][0]
+
     def run_episode(_):
         nonlocal updating
         selections = [(left_agent.value, target.value)]
@@ -162,8 +178,10 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
             selections.append((right_agent.value, target.value))
         elif mode.value == "oracle":
             selections.append(("oracle", target.value))
-        elif mode.value == "rtg":
+        elif mode.value in {"rtg", "triple"}:
             selections.append((left_agent.value, target_b.value))
+            if mode.value == "triple":
+                selections.append((left_agent.value, target_c.value))
         if not all(np.isfinite(value) for _, value in selections):
             status.value = "Введите конечное значение RTG."
             return
@@ -176,7 +194,7 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
                     cached_agents[key] = load_agent(directory / key, device=device)
                 model = lookup.get(key)
                 descriptor = key.capitalize() if model is None else f"{model['kind']} / {model['dataset']}"
-                new_names.append(f"{'AB'[index]} · {descriptor}")
+                new_names.append(f"{'ABC'[index]} · {descriptor}")
                 new_episodes.append(rollout(cached_agents[key], requested, seed.value, start=start.value,
                                             capture_attention=True))
             updating = True
@@ -227,14 +245,21 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
         finally:
             save.disabled = False
 
-    def compare_changed(*_):
+    def compare_changed(change=None):
         right_data.disabled = right_agent.disabled = mode.value != "pair"
-        target_b.disabled = mode.value != "rtg"
+        target_b.disabled = mode.value not in {"rtg", "triple"}
+        target_c.disabled = mode.value != "triple"
+        preset.disabled = mode.value != "triple"
+        if mode.value == "triple":
+            select_tiers()
 
+    preset.on_click(select_tiers)
     run.on_click(run_episode)
     save.on_click(save_animation)
     mode.observe(compare_changed, names="value")
     compare_changed()
+    start.observe(lambda _: select_tiers() if mode.value == "triple" else None, names="value")
+    seed.observe(lambda _: select_tiers() if mode.value == "triple" and start.value is None else None, names="value")
     step.observe(show_step, names="value")
     agent_attn.observe(update_attention, names="value")
     layers.observe(show_attention, names="value")
@@ -252,8 +277,8 @@ def build_dashboard(directory, *, device="cpu", export_directory=None, renderer=
                    'padding:16px 22px;font:600 19px system-ui">Offline RL Playground '
                    '<span style="font-size:13px;font-weight:400;color:#a9bad3"> / GridWorld</span></div>')
     row = lambda *items: widgets.HBox(items, layout=widgets.Layout(flex_flow="row wrap", gap="8px"))
-    body = widgets.VBox([row(left_data, left_agent, right_data, right_agent), row(target, target_b, seed, start),
-                         row(mode, run, save), status, row(play, step), display_plot,
+    body = widgets.VBox([row(left_data, left_agent, right_data, right_agent), row(target, target_b, target_c, seed, start),
+                         row(mode, preset, run, save), status, row(play, step), display_plot,
                          row(agent_attn, layers, heads), attention_plot, download],
                         layout=widgets.Layout(gap="9px", padding="12px"))
     body.add_class("offline-rl-panel")

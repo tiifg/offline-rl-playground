@@ -84,11 +84,14 @@ class TorchAgent:
 
 def make_model(kind, parameters):
     if kind == "BC":
-        return BehaviorCloning(width=parameters["bc_width"])
+        return BehaviorCloning(width=parameters["bc_width"], grid_encoding=parameters.get("grid_encoding", False))
     if kind in {"DT", "DT-no-RTG", "DT-shuffled-RTG"}:
         return DecisionTransformer(width=parameters["width"], heads=parameters["heads"],
                                    layers=parameters["layers"], dropout=parameters["dropout"],
-                                   use_rtg=kind != "DT-no-RTG")
+                                   use_rtg=kind != "DT-no-RTG",
+                                   grid_encoding=parameters.get("grid_encoding", False),
+                                   smooth_time=parameters.get("smooth_time", False),
+                                   rtg_basis=parameters.get("rtg_basis", False))
     raise ValueError(f"Unknown model: {kind}")
 
 

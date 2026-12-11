@@ -85,7 +85,7 @@ def _epoch(model, loader, device, mode, optimizer=None):
     return loss_sum / tokens, correct / samples
 
 
-def fit(dataset, spec, device):
+def fit(dataset, spec, device, *, resume_path=None, signature=None):
     p = spec["parameters"]
     seed_everything(spec["seed"], p["threads"])
     model = make_model(spec["kind"], p).to(device)
@@ -99,10 +99,25 @@ def fit(dataset, spec, device):
     optimizer = torch.optim.AdamW(model.parameters(), lr=p["learning_rate"], weight_decay=p["weight_decay"])
     best_loss = patience_reference = float("inf")
     history = []
+    elapsed = 0.
     started = time.perf_counter()
     last_clear_improvement = 0
     mode = spec.get("loss_mode", "all")
-    for epoch in range(1, p["epochs"] + 1):
+    if resume_path is not None and resume_path.is_file():
+        state = torch.load(resume_path, map_location="cpu", weights_only=True)
+        if state["signature"] == signature and state["device"] == device:
+            model.load_state_dict(state["model"])
+            optimizer.load_state_dict(state["optimizer"])
+            history, best, best_epoch = state["history"], state["best"], state["best_epoch"]
+            best_loss, patience_reference = state["best_loss"], state["patience_reference"]
+            last_clear_improvement, elapsed = state["last_clear_improvement"], state["elapsed"]
+            generator.set_state(state["loader_rng"])
+            torch.set_rng_state(state["torch_rng"])
+            if device == "cuda":
+                torch.cuda.set_rng_state_all(state["cuda_rng"])
+    for epoch in range(len(history) + 1, p["epochs"] + 1):
+        if history and epoch - 1 - last_clear_improvement >= p.get("patience", p["epochs"]):
+            break
         train_loss, _ = _epoch(model, loader, device, mode, optimizer=optimizer)
         _, train_accuracy = _epoch(model, DataLoader(train, batch_size=p["batch_size"]), device, "last")
         val_loss, val_accuracy = _epoch(model, validation, device, mode)
@@ -114,7 +129,16 @@ def fit(dataset, spec, device):
         history.append(dict(epoch=epoch, train_loss=train_loss, val_loss=val_loss,
                             train_accuracy=train_accuracy, val_accuracy=val_accuracy,
                             optimizer_steps=epoch * len(loader), best_epoch=best_epoch))
-        if epoch - last_clear_improvement >= p.get("patience", p["epochs"]):
-            break
+        if resume_path is not None:
+            state = dict(signature=signature, device=device, model=model.state_dict(),
+                         optimizer=optimizer.state_dict(), best=best, history=history,
+                         best_epoch=best_epoch, best_loss=best_loss, patience_reference=patience_reference,
+                         last_clear_improvement=last_clear_improvement, loader_rng=generator.get_state(),
+                         torch_rng=torch.get_rng_state(), elapsed=elapsed + time.perf_counter() - started)
+            if device == "cuda":
+                state["cuda_rng"] = torch.cuda.get_rng_state_all()
+            temporary = resume_path.with_suffix(".tmp")
+            torch.save(state, temporary)
+            temporary.replace(resume_path)
     return {"spec": spec, "model": best, "history": history, "best_epoch": best_epoch,
-            "training_seconds": time.perf_counter() - started}
+            "training_seconds": elapsed + time.perf_counter() - started}

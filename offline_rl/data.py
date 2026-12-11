@@ -34,7 +34,7 @@ def returns_to_go(rewards):
     return np.cumsum(np.asarray(rewards, dtype=np.float64)[::-1])[::-1].astype(np.float32)
 
 
-def generate_trajectory(policy, seed, episode_id="sample", starts=STARTS):
+def generate_trajectory(policy, seed, episode_id="sample", starts=STARTS, *, action_fn=None):
     env = GridWorld()
     start_rng, rng = map(np.random.default_rng, np.random.SeedSequence(seed).spawn(2))
     start = starts[int(start_rng.integers(len(starts)))]
@@ -42,7 +42,9 @@ def generate_trajectory(policy, seed, episode_id="sample", starts=STARTS):
     record = {field: [] for field in FIELDS[:5]}
     while True:
         explore = policy == "random" or (policy == "noisy" and rng.random() < 0.28)
-        if explore:
+        if action_fn is not None:
+            action = action_fn(env)
+        elif explore:
             action = int(rng.integers(len(MOVES)))
         else:
             action = optimal(env.y, env.x, env.mask, HORIZON - env.steps, policy != "medium")[1]
@@ -59,7 +61,7 @@ def generate_trajectory(policy, seed, episode_id="sample", starts=STARTS):
     return dict(episode, episode_id=episode_id, policy=policy, rollout_seed=int(seed))
 
 
-def _fixed_budget(policy, budget, rng, prefix, starts):
+def _fixed_budget(policy, budget, rng, prefix, starts, *, sampler=None):
     """Select whole episodes whose lengths sum exactly to the quota.
 
     Keep a bounded tail for subset-sum selection. This limits selection bias
@@ -71,7 +73,9 @@ def _fixed_budget(policy, budget, rng, prefix, starts):
     def sample():
         nonlocal index
         seed = int(rng.integers(0, 2**63 - 1))
-        episode = generate_trajectory(policy, seed, f"{prefix}/{index}", starts)
+        episode_id = f"{prefix}/{index}"
+        episode = (generate_trajectory(policy, seed, episode_id, starts) if sampler is None
+                   else sampler(policy, seed, episode_id, starts, index))
         index += 1
         return episode
 
@@ -157,7 +161,7 @@ def dataset_statistics(episodes):
         "composition": {
             policy: {"episodes": sum(ep["policy"] == policy for ep in episodes),
                      "transitions": sum(len(ep["actions"]) for ep in episodes if ep["policy"] == policy)}
-            for policy in POLICIES
+            for policy in dict.fromkeys((*POLICIES, *(ep["policy"] for ep in episodes)))
         },
     }
 
